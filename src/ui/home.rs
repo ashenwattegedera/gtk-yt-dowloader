@@ -7,6 +7,7 @@ use gtk4::prelude::*;
 use libadwaita as adw;
 
 use crate::downloader::yt_dlp::{self, DownloadEvent, DownloadMode};
+use crate::history::{HistoryMode, HistoryStore};
 
 #[derive(Clone)]
 pub struct HomeView {
@@ -19,10 +20,11 @@ pub struct HomeView {
     output_label: gtk::Label,
     mode_dropdown: gtk::DropDown,
     selected_dir: Rc<RefCell<Option<PathBuf>>>,
+    history_store: Rc<RefCell<HistoryStore>>,
 }
 
 impl HomeView {
-    pub fn new() -> Self {
+    pub fn new(history_store: Rc<RefCell<HistoryStore>>) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 16);
         root.set_margin_top(24);
         root.set_margin_bottom(24);
@@ -95,6 +97,7 @@ impl HomeView {
             output_label,
             mode_dropdown,
             selected_dir,
+            history_store,
         }
     }
 
@@ -166,6 +169,10 @@ impl HomeView {
         // Marshal download updates onto the GTK main thread using an idle callback.
         let (sender, receiver) = std::sync::mpsc::channel::<DownloadEvent>();
         let view = self.clone();
+        let history_store = self.history_store.clone();
+        let url_for_history = url.clone();
+        let mode_for_history = mode;
+        let output_dir_for_history = output_dir.clone();
         glib::idle_add_local(move || match receiver.try_recv() {
             Ok(event) => match event {
                 DownloadEvent::Progress { percent, status } => {
@@ -180,9 +187,21 @@ impl HomeView {
                     }
                     glib::ControlFlow::Continue
                 }
-                DownloadEvent::Completed => {
+                DownloadEvent::Completed { file_path } => {
                     view.status_label.set_text("Download completed");
                     view.set_controls_enabled(true);
+                    let file_path = file_path.map(|path| path.to_string_lossy().to_string());
+                    let mode_record = match mode_for_history {
+                        DownloadMode::Video => HistoryMode::Video,
+                        DownloadMode::Audio => HistoryMode::Audio,
+                    };
+                    let entry = HistoryStore::create_entry(
+                        url_for_history.clone(),
+                        mode_record,
+                        output_dir_for_history.to_string_lossy().to_string(),
+                        file_path,
+                    );
+                    history_store.borrow_mut().add_entry(entry);
                     glib::ControlFlow::Break
                 }
                 DownloadEvent::Failed(err) => {

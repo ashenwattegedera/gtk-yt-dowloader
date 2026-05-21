@@ -1,4 +1,5 @@
 mod downloader;
+mod history;
 mod ui;
 mod utils;
 
